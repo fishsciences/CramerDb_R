@@ -1,6 +1,6 @@
 # cramerdb
 
-**cramerdb** is an R package for interacting with the CramerDB API. It provides simple functions to explore endpoints, fetch data into data frames or spatial objects (sf), and push data back to the database.
+**cramerdb** is an R package for interacting with the CramerDB API. It provides simple functions to explore endpoints, fetch data into data frames (tibbles), and push data back to the database.
 
 ## Installation
 
@@ -169,7 +169,7 @@ sizes <- choices("macro/macroinvertebrates/", field = "size_class")
 
 ## Fetching Data (Pull)
 
-The `fetch()` function retrieves data from the API and converts it into R data frames or spatial objects.
+The `fetch()` function retrieves data from the API and converts it into a tibble (data frame).
 
 ### Basic Fetch
 
@@ -220,12 +220,11 @@ fetch("seine/event/", query = list(
 
 Common Django lookup suffixes: `__in`, `__exact`, `__gte`, `__lte`, `__icontains`
 
-### Spatial Data (GeoJSON)
+### GeoJSON Endpoints
 
-If the endpoint returns GeoJSON with point coordinates, `fetch()` automatically returns an `sf` spatial object:
+Endpoints that return GeoJSON are flattened into the same kind of plain tibble: each feature's `properties` become columns and its `id` comes first. Geometry is not returned.
 
 ```r
-# Returns an sf tibble with geometry column
 sites <- fetch("core/site/")
 ```
 
@@ -289,27 +288,11 @@ mixed_events <- data.frame(
 upsert("seine/event/", mixed_events)
 ```
 
-### Spatial Data (GeoJSON)
+### Failures
 
-For endpoints that accept GeoJSON, pass an `sf` object and it will automatically format as GeoJSON Features:
+Each row is its own request. A row that fails is reported (with the server's error message) but doesn't stop the rest of the batch. `create()`, `update()` and `upsert()` invisibly return `TRUE` only if every row succeeded. `upsert()` only falls back to POST when the PATCH returns 404, so a server error never creates a duplicate record.
 
-```r
-library(sf)
-
-# Create spatial data
-sites <- st_as_sf(
-  data.frame(
-    name = c("Site A", "Site B"),
-    lon = c(-121.5, -121.6),
-    lat = c(38.5, 38.6)
-  ),
-  coords = c("lon", "lat"),
-  crs = 4326
-)
-
-# Push spatial data
-create("core/site/", sites)
-```
+> sf objects with POINT geometries are still accepted by `create()`/`update()`/`upsert()` (sent as GeoJSON Features), but a plain data frame is the recommended input. Other geometry types raise an error.
 
 ---
 
@@ -332,13 +315,28 @@ upsert("seine/event/", events, dry_run = TRUE)
 
 ## Advanced Options
 
+### Package Options
+
+Set these once per session (or in your `.Rprofile`):
+
+| Option | Default | Effect |
+|--------|---------|--------|
+| `cramerdb.base_url` | `"https://api.cramerdb.com/rest/"` | API root used by every function |
+| `cramerdb.verbose` | `interactive()` | Progress output for fetches and writes |
+| `cramerdb.max_active` | `8` | Concurrent requests during create/update/upsert |
+| `cramerdb.max_tries` | `3` | Attempts for GET/PATCH on HTTP 429/503 (POST is never retried) |
+| `cramerdb.check_updates` | `TRUE` | Check GitHub for a newer version on `library(cramerdb)` (interactive sessions only) |
+
+```r
+options(cramerdb.base_url = "https://staging.example.com/rest/", cramerdb.max_active = 4)
+```
+
 ### Custom Base URL
 
-If you need to use a different API base URL:
+Every function also takes a `base_url` argument for one-off calls:
 
 ```r
 fetch("seine/event/", base_url = "https://api.cramerdb.com/rest/")
-create("seine/event/", data, base_url = "https://api.cramerdb.com/rest/")
 ```
 
 ### Custom ID Column
@@ -362,10 +360,10 @@ create("seine/event/", data, headers = custom_headers)
 
 ### Chunk Size for Batch Operations
 
-Control how many records are sent per batch (default: 200):
+Rows are sent in chunks (default: 200). Within a chunk, up to `cramerdb.max_active` requests run concurrently; progress is reported after each chunk.
 
 ```r
-# Send 50 records at a time
+# Report progress every 50 records
 create("seine/event/", large_dataset, chunk_size = 50)
 ```
 
@@ -422,7 +420,7 @@ updated_events <- fetch("seine/event/")
 
 | Function | Description |
 |----------|-------------|
-| `fetch(url)` | Fetch data into a data frame/sf object |
+| `fetch(url)` | Fetch data into a tibble |
 | `create(url, data)` | Create new records (POST) |
 | `update(url, data)` | Update existing records (PATCH) |
 | `upsert(url, data)` | Create or update records |
@@ -470,3 +468,27 @@ Your token may be invalid or expired. Get a new token from the CramerDB web inte
 ```r
 set_token("new_token_here")
 ```
+
+---
+
+## Development
+
+Docs and `NAMESPACE` are generated from the roxygen comments in `R/`; don't edit `man/` or `NAMESPACE` by hand.
+
+```r
+devtools::document()   # regenerate man/ and NAMESPACE
+devtools::test()       # offline test suite (HTTP is mocked; no token needed)
+devtools::check()      # full R CMD check
+```
+
+Code layout:
+
+| File | Contents |
+|------|----------|
+| `R/utils.R` | URL building, options, progress output |
+| `R/http.R` | Shared request builder, retries, parallel writes |
+| `R/auth.R` | Token storage (`set_token`, `get_token`, `clear_token`) |
+| `R/fetch.R` | `fetch()`, pagination, JSON/GeoJSON → tibble |
+| `R/crud.R` | `create()`, `update()`, `upsert()` |
+| `R/discover.R` | `endpoints()`, `whoami()`, `fields()`, `choices()`, `test_connection()` |
+| `R/zzz.R` | Startup message and update check |
