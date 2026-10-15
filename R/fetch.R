@@ -1,24 +1,31 @@
 #' @title Fetch any Cramer API endpoint into a tibble
 #' @description
 #' `fetch()` follows pagination automatically and normalizes both
-#' plain JSON lists and GeoJSON FeatureCollections into a plain `tibble`.
+#' plain JSON lists and GeoJSON FeatureCollections into a plain `tibble`
+#' (GeoJSON `properties` become columns; geometry is not returned).
 #'
 #' @param url Character. Full URL or relative path (e.g., "tagging/event/").
 #'   Relative paths are prepended with base_url.
 #' @param headers Named list of HTTP headers (e.g., list(Authorization = "Token xxx")).
-#' @param base_url Character. Base API URL (default: "https://api.cramerdb.com/rest/")
+#' @param base_url Character. Base API URL (default: `getOption("cramerdb.base_url")`,
+#'   falling back to "https://api.cramerdb.com/rest/").
+#' @param query Named list of query parameters / Django filters
+#'   (e.g., `list(project = "Hallwood", year__gte = 2020)`). Vectors are
+#'   collapsed to comma-separated values for `__in` lookups.
 #' @return A `tibble`.
 #' @export
-
-fetch <- function(url, headers = list(), base_url = "https://api.cramerdb.com/rest/",
-                  query = list()) {
-  headers  <- .auth_headers(headers)
-  url      <- .normalize_url(url, base_url)
+#' @examples
+#' \dontrun{
+#' events <- fetch("seine/event/")
+#' fetch("seine/event/", query = list(project = "Hallwood"))
+#' }
+fetch <- function(url, headers = list(), base_url = .base_url(), query = list()) {
+  headers <- .auth_headers(headers)
+  url     <- .normalize_url(url, base_url)
 
   if (length(query) > 0) {
-    query <- .prepare_query(query)
-    tmp   <- do.call(httr2::req_url_query, c(list(httr2::request(url)), query))
-    url   <- tmp$url
+    req <- do.call(httr2::req_url_query, c(list(httr2::request(url)), .prepare_query(query)))
+    url <- req$url
   }
 
   pages <- .fetch_pages(url, headers)
@@ -27,91 +34,55 @@ fetch <- function(url, headers = list(), base_url = "https://api.cramerdb.com/re
 
 # ---- internals -------------------------------------------------------------
 
-# Collapse vector values to CSV for Django __in lookups; leave scalars alone
-.prepare_query <- function(query) {
-  lapply(query, function(v) {
-    if (length(v) > 1) paste(v, collapse = ",") else v
-  })
-}
-
-.add_headers <- function(req, headers) {
-  if (length(headers) > 0) {
-    req <- do.call(httr2::req_headers, c(list(req), headers))
-  }
-  req
-}
-
-.add_query <- function(req, query) {
-  if (length(query) > 0) {
-    req <- do.call(httr2::req_url_query, c(list(req), query))
-  }
-  req
-}
-
-.has_query_param <- function(url, name) {
-  patt <- paste0("(?i)([?&])", name, "(=|&|$)")
-  grepl(patt, url, perl = TRUE)
-}
-
 .fetch_once <- function(url, headers = list(), labels = TRUE) {
-  req <- httr2::request(url)
-  req <- httr2::req_headers(req, Accept = "application/json")
-  req <- .add_headers(req, headers)
+  query <- if (isTRUE(labels) && !.has_query_param(url, "labels")) list(labels = "1") else list()
+  .get_json(url, headers, query)
+}
 
-  if (isTRUE(labels) && !.has_query_param(url, "labels")) {
-    req <- .add_query(req, list(labels = "1"))
-  }
-
-  res <- httr2::req_perform(req)
-  httr2::resp_check_status(res)
-  httr2::resp_body_json(res, simplifyVector = FALSE)
+.next_url <- function(body) {
+  nxt <- body[["next"]]
+  if (is.character(nxt) && length(nxt) == 1 && nzchar(nxt)) nxt else NULL
 }
 
 .fetch_pages <- function(url, headers = list(), labels = TRUE) {
   body <- .fetch_once(url, headers, labels = labels)
 
-  if (is.list(body) && !is.null(body[["results"]])) {
-    pages <- list(body)
-    nxt <- body[["next"]]
-
-    if (!is.null(nxt) && is.character(nxt) && nzchar(nxt)) {
-      page_num <- 2
-      total_count <- body[["count"]]
-      page_size <- length(body[["results"]])
-
-      if (.is_verbose()) {
-        if (!is.null(total_count) && page_size > 0) {
-          total_pages <- ceiling(total_count / page_size)
-          cat(sprintf("Fetching paginated data: %d pages (~%d records)\n", total_pages, total_count))
-        } else {
-          cat("Fetching paginated data...\n")
-        }
-      }
-
-      while (!is.null(nxt) && is.character(nxt) && nzchar(nxt)) {
-        if (.is_verbose()) {
-          if (!is.null(total_count) && page_size > 0) {
-            cat(sprintf("\r  Progress: %d/%d", page_num, total_pages)); flush.console()
-          } else {
-            cat(sprintf("\r  Fetching page %d...", page_num)); flush.console()
-          }
-        }
-
-        pg <- .fetch_once(nxt, headers, labels = labels)
-        pages <- c(pages, list(pg))
-        nxt <- pg[["next"]]
-        page_num <- page_num + 1
-      }
-
-      if (.is_verbose()) {
-        cat(sprintf("\n✓ Fetched %d pages successfully\n", length(pages)))
-      }
-    }
-
-    return(pages)
+  if (!is.list(body) || is.null(body[["results"]])) {
+    return(list(body))
   }
 
-  list(body)
+  pages <- list(body)
+  nxt   <- .next_url(body)
+  if (is.null(nxt)) return(pages)
+
+  total_count <- body[["count"]]
+  page_size   <- length(body[["results"]])
+  total_pages <- if (!is.null(total_count) && page_size > 0) ceiling(total_count / page_size) else NA
+
+  if (.is_verbose()) {
+    if (!is.na(total_pages)) {
+      cat(sprintf("Fetching paginated data: %d pages (~%d records)\n", total_pages, total_count))
+    } else {
+      cat("Fetching paginated data...\n")
+    }
+  }
+
+  while (!is.null(nxt)) {
+    page_num <- length(pages) + 1L
+    if (!is.na(total_pages)) {
+      .progress("  Progress: %d/%d", page_num, total_pages)
+    } else {
+      .progress("  Fetching page %d...", page_num)
+    }
+    pg <- .fetch_once(nxt, headers, labels = labels)
+    pages[[page_num]] <- pg
+    nxt <- .next_url(pg)
+  }
+
+  if (.is_verbose()) {
+    cat(sprintf("\n%s Fetched %d pages successfully\n", .tick, length(pages)))
+  }
+  pages
 }
 
 # Check if object is a GeoJSON Feature
@@ -120,119 +91,83 @@ fetch <- function(url, headers = list(), base_url = "https://api.cramerdb.com/re
     "geometry" %in% names(x) && !is.null(x[["properties"]])
 }
 
-# Replace NULLs and empty lists with NA; wrap multi-element vectors as list-columns
-.nulls_to_na <- function(x) {
-  if (!is.list(x)) return(if (is.null(x)) NA else x)
-  purrr::imap(x, function(val, nm) {
-    if (is.null(val)) return(NA)
-    if (length(val) == 0) return(NA)
-    if (is.list(val) || length(val) > 1) return(list(val))
-    val
-  })
+.all_features <- function(items) {
+  length(items) > 0 && all(vapply(items, .is_feature, logical(1)))
 }
 
-# Convert GeoJSON Feature list to tibble
+# GeoJSON Features -> records (id first, then properties) -> tibble
 .features_to_tbl <- function(features) {
-  if (length(features) == 0) return(tibble::tibble())
-
-  rows <- purrr::map(features, function(f) {
-    if (!.is_feature(f)) return(NULL)
-
-    id <- f[["id"]]
-    prop <- .nulls_to_na(f[["properties"]] %||% list())
-    tb <- tibble::as_tibble(prop)
-    tb$id <- as.character(id %||% NA_character_)
-    dplyr::relocate(tb, id)
+  features <- Filter(.is_feature, features)
+  records <- lapply(features, function(f) {
+    props <- f[["properties"]]
+    props[["id"]] <- NULL
+    c(list(id = as.character(f[["id"]] %||% NA_character_)), props)
   })
-
-  dplyr::bind_rows(rows)
+  .objects_to_tbl(records)
 }
 
-# Convert plain objects to tibble
+# Build one tibble column from the values of a field across all records.
+# Scalars become an atomic vector (NULL/empty -> NA); anything nested or
+# multi-valued makes the whole column a list-column.
+.build_column <- function(vals) {
+  is_missing <- vapply(vals, function(v) length(v) == 0, logical(1))
+  is_scalar  <- vapply(vals, function(v) is.atomic(v) && length(v) == 1, logical(1))
+
+  if (!all(is_missing | is_scalar)) {
+    vals[is_missing] <- list(NA)
+    return(vals)
+  }
+  if (all(is_missing)) {
+    return(rep(NA, length(vals)))
+  }
+
+  # unlist() promotes mixed types (integer -> double -> character) and the
+  # logical NA placeholder takes whatever type the assigned values have
+  out <- rep(NA, length(vals))
+  out[!is_missing] <- unlist(vals[!is_missing], use.names = FALSE)
+  out
+}
+
+# Plain JSON objects (list of named lists) -> tibble, column-wise
 .objects_to_tbl <- function(items) {
   if (length(items) == 0) return(tibble::tibble())
 
-  rows <- purrr::map(items, function(x) {
-    tibble::as_tibble(.nulls_to_na(x))
-  })
-
-  # Harmonize column types (character vs logical)
-  all_cols <- unique(unlist(purrr::map(rows, names)))
-
-  for (nm in all_cols) {
-    classes <- purrr::map_chr(rows, function(df) {
-      if (!nm %in% names(df)) return(NA_character_)
-      class(df[[nm]])[1]
-    })
-
-    if ("character" %in% classes && "logical" %in% classes) {
-      rows <- purrr::map(rows, function(df) {
-        if (nm %in% names(df) && is.logical(df[[nm]])) {
-          df[[nm]] <- as.character(df[[nm]])
-        }
-        df
-      })
-    }
-  }
-
-  dplyr::bind_rows(rows)
+  keys <- unique(unlist(lapply(items, names), use.names = FALSE))
+  cols <- lapply(keys, function(k) .build_column(lapply(items, function(x) x[[k]])))
+  names(cols) <- keys
+  tibble::as_tibble(cols)
 }
 
 # Main normalizer
 .normalize_pages_to_df <- function(pages) {
+  first <- pages[[1]]
+
   # Case 1: DRF paginated results
-  if (length(pages) && is.list(pages[[1]]) && !is.null(pages[[1]][["results"]])) {
-    all_results <- purrr::map(pages, ~ .x[["results"]])
+  if (is.list(first) && !is.null(first[["results"]])) {
+    all_results <- lapply(pages, function(p) p[["results"]])
 
     # FeatureCollection in results
-    if (is.list(all_results[[1]]) && identical(all_results[[1]][["type"]], "FeatureCollection")) {
-      feats <- purrr::map(all_results, ~ .x[["features"]] %||% list()) |> purrr::flatten()
-      return(.features_to_tbl(feats))
+    if (identical(all_results[[1]][["type"]], "FeatureCollection")) {
+      feats <- unlist(lapply(all_results, function(r) r[["features"]]), recursive = FALSE)
+      return(.features_to_tbl(feats %||% list()))
     }
 
-    # List of Features
-    items <- purrr::flatten(all_results)
-    if (length(items) > 0 && all(purrr::map_lgl(items, .is_feature))) {
-      return(.features_to_tbl(items))
-    }
-
-    # Plain objects
+    items <- unlist(all_results, recursive = FALSE) %||% list()
+    if (.all_features(items)) return(.features_to_tbl(items))
     return(.objects_to_tbl(items))
   }
 
   # Case 2: Single-page FeatureCollection
-  if (length(pages) == 1 && is.list(pages[[1]]) &&
-      identical(pages[[1]][["type"]], "FeatureCollection")) {
-    feats <- pages[[1]][["features"]] %||% list()
-    return(.features_to_tbl(feats))
+  if (is.list(first) && identical(first[["type"]], "FeatureCollection")) {
+    return(.features_to_tbl(first[["features"]] %||% list()))
   }
 
   # Case 3: Single-page array
-  if (length(pages) == 1 && is.list(pages[[1]]) &&
-      (is.null(names(pages[[1]])) || all(names(pages[[1]]) == ""))) {
-    items <- pages[[1]]
-    if (length(items) > 0 && all(purrr::map_lgl(items, .is_feature))) {
-      return(.features_to_tbl(items))
-    }
-    return(.objects_to_tbl(items))
+  if (is.list(first) && (is.null(names(first)) || all(names(first) == ""))) {
+    if (.all_features(first)) return(.features_to_tbl(first))
+    return(.objects_to_tbl(first))
   }
 
   # Case 4: Single object
-
-  tibble::as_tibble(pages[[1]])
-}
-
-`%||%` <- function(a, b) if (is.null(a)) b else a
-
-.normalize_url <- function(url, base_url = "https://api.cramerdb.com/rest/") {
-  if (grepl("^https?://", url)) {
-    return(url)
-  }
-
-  if (!grepl("/$", base_url)) {
-    base_url <- paste0(base_url, "/")
-  }
-
-  url <- gsub("^/+", "", url)
-  paste0(base_url, url)
+  .objects_to_tbl(list(first))
 }

@@ -1,23 +1,28 @@
 Package: cramerdb
 Type: Package
-Title: Simple API → Data Frame (and PostGIS-ready) for Cramer DB
-Version: 0.1.0
+Title: Read and Write CramerDB API Data as Data Frames
+Version: 0.2.0
 Authors@R:
     c(person(given = "Conner", family = "Swineford", role = c("aut","cre"),
              email = "conner.swineford@fishsciences.net"))
-Description: One-call helpers to fetch paginated JSON/GeoJSON APIs into data frames or sf tibbles.
+Description: One-call helpers to fetch paginated JSON/GeoJSON from the
+    CramerDB API into tibbles, and to create, update and upsert records
+    from data frames.
 License: MIT
 Encoding: UTF-8
-LazyData: true
-Depends: R (>= 4.0)
+Depends: R (>= 4.1)
 Imports:
-    httr2,
+    httr2 (>= 1.0.0),
     jsonlite,
+    stats,
     tibble,
-    dplyr,
-    purrr,
-    sf
+    utils,
+    vctrs
 Suggests:
-    keyring
+    keyring,
+    sf,
+    testthat (>= 3.0.0),
+    withr
+Config/testthat/edition: 3
 Roxygen: list(markdown = TRUE)
-RoxygenNote: 7.3.2
+RoxygenNote: 7.3.3

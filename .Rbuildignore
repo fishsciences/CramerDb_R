@@ -1,4 +1,6 @@
 ^\.github$
 ^README\.Rmd$
 ^README\.md$
-^LICENSE$
+^\.Rhistory$
+^.*\.Rproj$
+^\.Rproj\.user$
