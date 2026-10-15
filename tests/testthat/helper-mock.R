@@ -12,7 +12,7 @@ json_resp <- function(body, status = 200L) {
   httr2::response(
     status_code = status,
     headers = list(`Content-Type` = "application/json"),
-    body = charToRaw(as.character(jsonlite::toJSON(body, auto_unbox = TRUE, null = "null")))
+    body = charToRaw(as.character(jsonlite::toJSON(body, auto_unbox = TRUE, null = "null", digits = NA)))
   )
 }
 

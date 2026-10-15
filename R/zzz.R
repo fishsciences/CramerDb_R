@@ -13,7 +13,7 @@
   tryCatch({
     current <- utils::packageVersion("cramerdb")
     req <- httr2::request(
-      "https://raw.githubusercontent.com/ConnerSwineford/CramerDb_R/main/DESCRIPTION"
+      "https://raw.githubusercontent.com/fishsciences/CramerDb_R/main/DESCRIPTION"
     )
     req <- httr2::req_timeout(req, 2)
     txt <- httr2::resp_body_string(httr2::req_perform(req))
@@ -24,7 +24,7 @@
         latest, current
       ))
       packageStartupMessage(
-        "Update with: pak::pak(\"ConnerSwineford/CramerDb_R\")\n"
+        "Update with: pak::pak(\"fishsciences/CramerDb_R\")\n"
       )
     }
   }, error = function(e) invisible(NULL))

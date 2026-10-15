@@ -10,31 +10,16 @@ options(pkgType = "binary")
 install.packages("pak", type = "binary")
 
 # Install cramerdb from GitHub
-pak::pak("ConnerSwineford/CramerDb_R")
+pak::pak("fishsciences/CramerDb_R")
+
+# Recommended: lets cramerdb remember your API token between sessions
+install.packages("keyring")
 
 # Load the package
 library(cramerdb)
 ```
 
-### Secure Token Storage
-
-Tokens are automatically stored in your system's secure credential store (macOS Keychain, Windows Credential Manager, Linux Secret Service) and persist across R sessions:
-
-```r
-# First time setup
-set_token("your_api_token")
-# Token stored securely in system keyring
-# (Will auto-load in future R sessions)
-
-# Later sessions - token loads automatically
-library(cramerdb)
-whoami()  # Just works!
-
-# Clear token when needed
-clear_token()
-```
-
-**Note:** Install the `keyring` package for persistent storage: `install.packages("keyring")`
+`keyring` is optional and is **not** installed automatically. Without it you'll need to run `set_token()` in every new R session. See [Where your token is stored](#where-your-token-is-stored).
 
 ## Quick Start
 
@@ -65,13 +50,53 @@ upsert("seine/event/", new_or_updated_events)
 
 ### Set Your Token
 
-Get your API token from the CramerDB web interface (https://cramerdb.com/admin/user/), then store it for the session:
+Get your API token from the CramerDB web interface (https://cramerdb.com/admin/user/), then:
 
 ```r
 set_token("YOUR-API-TOKEN")
 ```
 
-This stores the token in R's session options, so you don't need to pass it with every request.
+You only need to do this once per computer if `keyring` is installed. After that, every cramerdb function finds the token on its own, so you never pass it to individual calls.
+
+### Where your token is stored
+
+`set_token()` always keeps the token in memory for the current R session. If the [`keyring`](https://cran.r-project.org/package=keyring) package is installed, it also saves the token in your operating system's password store:
+
+| OS | Password store |
+|----|----------------|
+| Windows | Credential Manager |
+| macOS | Keychain |
+| Linux | Secret Service (e.g. GNOME Keyring) |
+
+That copy survives restarting R and rebooting, which is why you only set it once. It's saved under the service name `cramerdb` (username `api_token`). The OS protects it with your login, so it isn't sitting in a plain-text file or your `.Rhistory`. It is still readable by anyone who can log in as you.
+
+| Situation | What `set_token("...")` does |
+|-----------|------------------------------|
+| `keyring` installed | Saves to the password store and the current session. Prints "Token stored securely in system keyring". |
+| `keyring` not installed | Current session only. Prints a note suggesting `install.packages("keyring")`. |
+| `keyring` installed but the password store can't be reached (e.g. Linux with no Secret Service running) | Current session only, with a warning. |
+| `set_token("...", persist = FALSE)` | Current session only. Nothing is written to the password store. |
+
+When a function needs a token, it checks these places in order and uses the first one it finds:
+
+1. The current session (set by `set_token()` in this session)
+2. The OS password store via `keyring` (saved by `set_token()` in an earlier session)
+3. The `CRAMERDB_TOKEN` environment variable
+
+The environment variable is handy for scheduled scripts or servers where there's no password store. Add a line like this to your `~/.Renviron`:
+
+```
+CRAMERDB_TOKEN=YOUR-API-TOKEN
+```
+
+### Changing or Removing Your Token
+
+```r
+set_token("NEW-TOKEN")   # overwrites the saved token
+clear_token()            # removes it from the session and the password store
+```
+
+`clear_token()` does not unset `CRAMERDB_TOKEN`. If you set that variable, remove it from `.Renviron` yourself.
 
 ### Connection Testing
 
@@ -83,7 +108,7 @@ test_connection()
 
 ### Retrieve Your Token
 
-To see your current token (for debugging):
+To see which token is in use (for debugging; avoid running this where others can see your screen or logs):
 
 ```r
 get_token()
@@ -429,9 +454,9 @@ updated_events <- fetch("seine/event/")
 
 | Function | Description |
 |----------|-------------|
-| `set_token(token)` | Store API token (auto-saves to keyring) |
-| `get_token()` | Retrieve current token |
-| `clear_token()` | Remove token from keyring and session |
+| `set_token(token)` | Store API token (also saved to the OS password store if `keyring` is installed) |
+| `get_token()` | Return the token in use (session → password store → `CRAMERDB_TOKEN`) |
+| `clear_token()` | Remove token from the session and the password store |
 | `whoami()` | Check authentication status |
 
 ### Discovery & Navigation
@@ -479,6 +504,16 @@ Docs and `NAMESPACE` are generated from the roxygen comments in `R/`; don't edit
 devtools::document()   # regenerate man/ and NAMESPACE
 devtools::test()       # offline test suite (HTTP is mocked; no token needed)
 devtools::check()      # full R CMD check
+```
+
+`tests/testthat/test-live.R` checks that `fetch()` doesn't lose anything. It downloads real endpoints and compares every record and field in the raw JSON with the resulting tibble. It also checks the row count against the API's `count` and looks for duplicate ids across pages. It only reads data, needs your token, and is skipped unless you turn it on:
+
+```r
+Sys.setenv(CRAMERDB_LIVE = "true")                    # a handful of representative endpoints
+Sys.setenv(CRAMERDB_LIVE_ENDPOINTS = "seine/event/")  # or specific ones (comma-separated)
+Sys.setenv(CRAMERDB_LIVE_ENDPOINTS = "all",           # or every endpoint up to a size cap
+           CRAMERDB_LIVE_MAX = "5000")
+devtools::test(filter = "live")
 ```
 
 Code layout:
