@@ -50,7 +50,7 @@ upsert("seine/event/", new_or_updated_events)
 
 ### Set Your Token
 
-Get your API token from the CramerDB web interface (https://cramerdb.com/admin/user/), then:
+Get your API token from the CramerDB web interface ([https://internal.cramerdb.com/account](https://internal.cramerdb.com/account)), then:
 
 ```r
 set_token("YOUR-API-TOKEN")
