@@ -245,6 +245,15 @@ fetch("seine/event/", query = list(
 
 Common Django lookup suffixes: `__in`, `__exact`, `__gte`, `__lte`, `__icontains`
 
+### Raw values vs. labels
+
+By default `fetch()` returns raw stored values: related fields like `species` come back as the UUID (join to `fetch("core/species/")`), and choice fields come back as their stored value. Pass `labels = TRUE` to get readable labels instead (e.g., species common name, choice display text):
+
+```r
+fish <- fetch("snorkel/fish/")                  # species = "4be92a7b-..."
+fish <- fetch("snorkel/fish/", labels = TRUE)   # species = "California Roach"
+```
+
 ### GeoJSON Endpoints
 
 Endpoints that return GeoJSON are flattened into the same kind of plain tibble: each feature's `properties` become columns and its `id` comes first. Geometry is not returned.

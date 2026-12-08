@@ -11,17 +11,17 @@ test_that("fetch() follows DRF pagination and binds all pages", {
     json_resp(pages[[page]])
   })
 
-  out <- fetch("seine/event/")
+  out <- fetch("seine/event/", labels = TRUE)
   expect_s3_class(out, "tbl_df")
   expect_equal(out$id, 1:5)
   expect_equal(out$x, letters[1:5])
   expect_length(api$calls, 3)
-  # labels=1 is added once to every page request
+  # labels = TRUE: labels=1 is added once to every page request
   urls <- vapply(api$calls, `[[`, character(1), "url")
   expect_true(all(lengths(regmatches(urls, gregexpr("labels=1", urls))) == 1))
 })
 
-test_that("fetch(labels = FALSE) does not request labels on any page", {
+test_that("fetch() by default does not request labels on any page", {
   local_clean_env()
   base <- "https://api.test/rest/snorkel/fish/"
   pages <- list(
@@ -33,7 +33,7 @@ test_that("fetch(labels = FALSE) does not request labels on any page", {
     json_resp(pages[[page]])
   })
 
-  out <- fetch("snorkel/fish/", labels = FALSE)
+  out <- fetch("snorkel/fish/")
   expect_equal(out$species, c("uuid-1", "uuid-2"))
   expect_length(api$calls, 2)
   urls <- vapply(api$calls, `[[`, character(1), "url")
