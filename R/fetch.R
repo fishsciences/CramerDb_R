@@ -12,14 +12,19 @@
 #' @param query Named list of query parameters / Django filters
 #'   (e.g., `list(project = "Hallwood", year__gte = 2020)`). Vectors are
 #'   collapsed to comma-separated values for `__in` lookups.
+#' @param labels Logical. If `TRUE` (default), requests `?labels=1` so choice
+#'   fields and related fields (e.g., `species`) come back as readable labels.
+#'   Use `FALSE` to get raw values, such as the species UUID in `species`.
 #' @return A `tibble`.
 #' @export
 #' @examples
 #' \dontrun{
 #' events <- fetch("seine/event/")
 #' fetch("seine/event/", query = list(project = "Hallwood"))
+#' fetch("snorkel/fish/", labels = FALSE)  # species as UUID
 #' }
-fetch <- function(url, headers = list(), base_url = .base_url(), query = list()) {
+fetch <- function(url, headers = list(), base_url = .base_url(), query = list(),
+                  labels = TRUE) {
   headers <- .auth_headers(headers)
   url     <- .normalize_url(url, base_url)
 
@@ -28,7 +33,7 @@ fetch <- function(url, headers = list(), base_url = .base_url(), query = list())
     url <- req$url
   }
 
-  pages <- .fetch_pages(url, headers)
+  pages <- .fetch_pages(url, headers, labels = labels)
   .normalize_pages_to_df(pages)
 }
 

@@ -4,7 +4,13 @@
 \alias{fetch}
 \title{Fetch any Cramer API endpoint into a tibble}
 \usage{
-fetch(url, headers = list(), base_url = .base_url(), query = list())
+fetch(
+  url,
+  headers = list(),
+  base_url = .base_url(),
+  query = list(),
+  labels = TRUE
+)
 }
 \arguments{
 \item{url}{Character. Full URL or relative path (e.g., "tagging/event/").
@@ -18,6 +24,10 @@ falling back to "https://api.cramerdb.com/rest/").}
 \item{query}{Named list of query parameters / Django filters
 (e.g., \code{list(project = "Hallwood", year__gte = 2020)}). Vectors are
 collapsed to comma-separated values for \verb{__in} lookups.}
+
+\item{labels}{Logical. If \code{TRUE} (default), requests \code{?labels=1} so choice
+fields and related fields (e.g., \code{species}) come back as readable labels.
+Use \code{FALSE} to get raw values, such as the species UUID in \code{species}.}
 }
 \value{
 A \code{tibble}.
@@ -31,5 +41,6 @@ plain JSON lists and GeoJSON FeatureCollections into a plain \code{tibble}
 \dontrun{
 events <- fetch("seine/event/")
 fetch("seine/event/", query = list(project = "Hallwood"))
+fetch("snorkel/fish/", labels = FALSE)  # species as UUID
 }
 }

@@ -21,6 +21,25 @@ test_that("fetch() follows DRF pagination and binds all pages", {
   expect_true(all(lengths(regmatches(urls, gregexpr("labels=1", urls))) == 1))
 })
 
+test_that("fetch(labels = FALSE) does not request labels on any page", {
+  local_clean_env()
+  base <- "https://api.test/rest/snorkel/fish/"
+  pages <- list(
+    list(count = 2, `next` = paste0(base, "?page=2"), results = list(list(id = 1L, species = "uuid-1"))),
+    list(count = 2, `next` = NULL, results = list(list(id = 2L, species = "uuid-2")))
+  )
+  api <- local_api(function(req) {
+    page <- if (grepl("page=", req$url)) as.integer(sub(".*page=(\\d+).*", "\\1", req$url)) else 1L
+    json_resp(pages[[page]])
+  })
+
+  out <- fetch("snorkel/fish/", labels = FALSE)
+  expect_equal(out$species, c("uuid-1", "uuid-2"))
+  expect_length(api$calls, 2)
+  urls <- vapply(api$calls, `[[`, character(1), "url")
+  expect_false(any(grepl("labels", urls)))
+})
+
 test_that("fetch() sends the stored token and collapses vector query params", {
   local_clean_env()
   withr::local_options(cramerdb.token = "tok")
